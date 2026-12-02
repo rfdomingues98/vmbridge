@@ -53,11 +53,33 @@ describe("where a new VM goes", () => {
 
 describe("which VM a new thread goes to", () => {
   const gb = 1024 ** 3;
-  const vm = (vmId: string, load: Partial<VmLoad> = {}): VmLoad => ({ vmId, awake: true, turns: 0, vcpus: 2, memory: null, disk: null, ...load });
+  const vm = (vmId: string, load: Partial<VmLoad> = {}): VmLoad => ({ vmId, awake: true, turns: 0, vcpus: 2, memory: null, disk: null, cpuPressure: null, memoryPressure: null, starting: 0, ...load });
 
-  test("the least loaded awake VM with room, under 2 live turns per vCPU", () => {
+  test("without a CPU pressure reading, the least loaded awake VM with room, under 2 live turns per vCPU", () => {
     expect(choose([vm("a", { turns: 3 }), vm("b", { turns: 1 })], true)).toMatchObject({ kind: "use", load: { vmId: "b" }, room: true });
     expect(choose([vm("a", { turns: 3 })], true)).toMatchObject({ kind: "use", load: { vmId: "a" }, room: true });
+  });
+
+  test("with low CPU pressure a VM keeps taking threads past 2 per vCPU, up to 4", () => {
+    expect(choose([vm("a", { turns: 5, cpuPressure: 3 })], true)).toMatchObject({ kind: "use", load: { vmId: "a" }, room: true });
+    expect(choose([vm("a", { turns: 7, cpuPressure: 19.9 })], true)).toMatchObject({ kind: "use", load: { vmId: "a" }, room: true });
+    expect(choose([vm("a", { turns: 8, cpuPressure: 0 })], true)).toEqual({ kind: "create" });
+  });
+
+  test("once tasks wait for a CPU 20% of the time, a VM has no room, however few its turns", () => {
+    expect(choose([vm("a", { turns: 1, cpuPressure: 20 })], true)).toEqual({ kind: "create" });
+    expect(choose([vm("a", { turns: 1, cpuPressure: 35 }), vm("b", { turns: 3, cpuPressure: 5 })], true)).toMatchObject({ load: { vmId: "b" }, room: true });
+  });
+
+  test("tasks stalling on memory leave no room", () => {
+    expect(choose([vm("a", { turns: 1, cpuPressure: 0, memoryPressure: 10 })], true)).toEqual({ kind: "create" });
+  });
+
+  test("threads placed since the last reading count 1 GB each, so a batch spreads before the reading catches up", () => {
+    const memory = { used: 2 * gb, total: 8 * gb };
+    // 80% of 8 GB is 6.4 GB: 2 GB used and 4 starting fit, a 5th does not.
+    expect(choose([vm("a", { turns: 4, cpuPressure: 0, memory, starting: 4 })], true)).toMatchObject({ room: true });
+    expect(choose([vm("a", { turns: 5, cpuPressure: 0, memory, starting: 5 })], true)).toEqual({ kind: "create" });
   });
 
   test("a VM short on memory or disk has no room, however few its turns", () => {
@@ -81,6 +103,9 @@ describe("which VM a new thread goes to", () => {
     expect(busyNotice(vm("a", { turns: 4 }))).toBe("This VM is running 4 threads on 2 vCPUs, so this one may be slow.");
     expect(busyNotice(vm("a", { turns: 2, vcpus: 1 }))).toBe("This VM is running 2 threads on 1 vCPU, so this one may be slow.");
     expect(busyNotice(vm("a", { memory: { used: 7 * gb, total: 8 * gb } }))).toBe("This VM is using 88% of its memory, so this one may be slow.");
+    expect(busyNotice(vm("a", { turns: 2, cpuPressure: 31.6 }))).toBe("This VM's threads are waiting on its 2 vCPUs 32% of the time, so this one may be slow.");
+    expect(busyNotice(vm("a", { memoryPressure: 12 }))).toBe("This VM is short of memory, so this one may be slow.");
+    expect(busyNotice(vm("a", { disk: { used: 49 * gb, total: 50 * gb } }))).toBe("This VM is low on disk space, so this thread may fail to write files.");
   });
 });
 

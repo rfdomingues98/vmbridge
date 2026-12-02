@@ -520,7 +520,7 @@ describe("placing new threads", () => {
     context.fleet.onConnect = async () => {};
     context.store.insertProject({ id: "p1", url: "https://github.com/acme/app.git", branch: null, title: "app", createdAt: 0 });
     const turns = new Map<string, number>();
-    context.fleet.load = (vm): VmLoad => ({ vmId: vm.id, awake: Boolean(context.fleet.backend(vm.id)), turns: turns.get(vm.id) ?? 0, vcpus: 2, memory: null, disk: null });
+    context.fleet.load = (vm): VmLoad => ({ vmId: vm.id, awake: Boolean(context.fleet.backend(vm.id)), turns: turns.get(vm.id) ?? 0, vcpus: 2, memory: null, disk: null, cpuPressure: null, memoryPressure: null, starting: 0 });
     const primary = await context.fleet.place("p1");
     const claimed: string[] = [];
     const placeThread = (only?: ReadonlySet<string>) =>
@@ -540,15 +540,16 @@ describe("placing new threads", () => {
     expect(events).toEqual(["create", "wake"]);
   });
 
-  test("a full VM gets a second one like it, which holds the same project under the same ID", async () => {
+  test("a full VM gets a second one of the size set now, which holds the same project under the same ID", async () => {
     const { primary, turns, store, settings, placeThread } = await placed();
-    // A rule changed since the primary was made: the new VM still matches the primary.
+    // A rule changed since the primary was made: the new VM follows the rule, not the primary.
     settings.set("repoRules", [{ repo: "acme/app", provider: null, size: "large" }]);
+    expect(store.vm(primary)!.size).not.toBe("large");
     turns.set(primary, 4);
     const second = await placeThread();
     expect(second.notice).toBeNull();
     expect(second.vmId).not.toBe(primary);
-    expect(store.vm(second.vmId)).toMatchObject({ provider: "boxd", size: store.vm(primary)!.size });
+    expect(store.vm(second.vmId)).toMatchObject({ provider: "boxd", size: "large" });
     expect(store.project("p1")?.vms.map((entry) => entry.vmId)).toEqual([primary, second.vmId]);
     expect(store.project("p1")?.vms[1]?.checkoutPath).toBe("/workspace/app");
   });

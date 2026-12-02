@@ -224,7 +224,7 @@ export default function Docs() {
               </p>
               <List
                 items={[
-                  "Repositories share VMs. A repository goes on a VM that has room, and VM Bridge makes a new VM only when none does. A busy repository spreads over up to 4 VMs.",
+                  "Repositories share VMs. A repository goes on a VM that has room, and VM Bridge makes a new VM only when none does. A busy repository spreads over up to 8 VMs.",
                   "A VM sleeps after it has been idle for a set time, and wakes when you send a message or an OpenCode prompt.",
                   "Several providers at once: boxd, Instabox, Daytona, Boat, Railway, E2B, Freestyle, Superserve, Kubi and Vast.ai. Pick one per repository, or let new VMs use the default.",
                   "Everything is set up from a web dashboard behind one password: provider keys, GitHub, agent sign-ins and device pairing.",
@@ -393,14 +393,14 @@ bun run compile        # dist/vmbridge
                 VMs are not tied to one repository. A repository that needs a VM goes on an existing VM of the provider and size it uses, as long
                 as that VM has room:
               </p>
-              <List items={["fewer than 2 running turns per vCPU", "under 80% of its memory used", "at least 3 GB of disk free"]} />
+              <List items={["its tasks wait for a CPU under 20% of the time (or, without PSI, fewer than 2 running turns per vCPU)", "fewer than 4 running turns per vCPU", "under 80% of its memory used, counting 1 GB for each thread just placed", "at least 3 GB of disk free"]} />
               <p>
                 The least loaded awake VM with room comes first, then a sleeping one with room. VM Bridge creates a new VM only when none has room.
                 Each repository gets its own folder on the VM, such as <Code>/workspace/my-app</Code>.
               </p>
               <List
                 items={[
-                  "New threads and OpenCode worktrees follow the same rules, so a busy repository spreads over up to 4 VMs, including VMs other repositories use.",
+                  "New threads and OpenCode worktrees follow the same rules, so a busy repository spreads over up to 8 VMs, including VMs other repositories use.",
                   "If no VM can be added, the thread runs on the least loaded VM and says it may be slow. VM Bridge tries adding a VM again after 10 minutes.",
                   "A thread's worktree, branch and unpushed changes live on its VM, so a running thread never moves. A new thread from a branch only one VM has starts on that VM.",
                   "Deleting a VM on the dashboard names every repository on it first.",

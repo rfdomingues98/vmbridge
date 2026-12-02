@@ -12,6 +12,7 @@ function output(parts: Partial<Record<string, string>> = {}) {
     "memory.current": "",
     "memory.stat": "inactive_file 201015296",
     psi: "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+    "cpu.psi": "some avg10=1.50 avg60=0.80 avg300=0.20 total=12345\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0",
     "cpu.max": "",
     nproc: "4",
     df: "Filesystem     1024-blocks    Used Available Capacity Mounted on\n/dev/vdb          20466256 4194576  16255296      21% /data",
@@ -36,6 +37,12 @@ describe("parseStats", () => {
 
   test("leaves pressure out when the kernel has no PSI", () => {
     expect(parseStats(output({ psi: "" }), 1).memoryPressure).toBeNull();
+    expect(parseStats(output({ "cpu.psi": "" }), 1).cpuPressure).toBeNull();
+  });
+
+  test("reads CPU pressure: the share of the last 10 s some task waited for a CPU", () => {
+    expect(parseStats(output(), 1).cpuPressure).toBe(1.5);
+    expect(parseStats(output({ "cpu.psi": "some avg10=42.10 avg60=30.00 avg300=9.00 total=1" }), 1).cpuPressure).toBe(42.1);
   });
 
   test("uses a container's cgroup v2 limits instead of the host's meminfo", () => {
@@ -69,7 +76,7 @@ describe("parseStats", () => {
   test("reads df with a long device name and survives missing parts", () => {
     const df = "Filesystem                       1024-blocks    Used Available Capacity Mounted on\n/dev/disk/by-id/packstore-rootfs    29985524 3670060  26299080      13% /";
     expect(parseStats(output({ df }), 1).disk?.total).toBe(29985524 * 1024);
-    expect(parseStats("", 1)).toEqual({ at: 1, memory: null, memoryPressure: null, cpu: null, disk: null, highMemory: false, gpus: [] });
+    expect(parseStats("", 1)).toEqual({ at: 1, memory: null, memoryPressure: null, cpuPressure: null, cpu: null, disk: null, highMemory: false, gpus: [] });
   });
 
   test("reads each GPU from nvidia-smi, with what a GPU does not report left null", () => {

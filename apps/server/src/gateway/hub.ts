@@ -77,6 +77,8 @@ const sha256 = (value: string) => createHash("sha256").update(value).digest("hex
 
 /** How long a thread just placed on a VM counts toward its load before T3 lists it. */
 const launchGraceMs = 2 * 60_000;
+/** How long a new thread takes to reach its working memory, so a reading taken this soon after may not show it. */
+const startupMs = 30_000;
 
 /** How long a request naming a thread no VM has reported yet waits for one to report it. */
 const unseenThreadWaitMs = 5_000;
@@ -1152,14 +1154,20 @@ export class Hub extends EventEmitter<HubEvents> {
   private load(vm: VmRow): VmLoad {
     const shell = this.shells.get(vm.id);
     const listed = new Set(threadsOf(shell).map((thread) => thread.id));
-    const now = Date.now();
-    let launched = 0;
-    for (const [threadId, launch] of this.launches) {
-      if (now - launch.at > launchGraceMs) this.launches.delete(threadId);
-      else if (launch.vmId === vm.id && !listed.has(threadId)) launched++;
-    }
     const awake = Boolean(this.fleet.backend(vm.id));
     const stats = awake ? this.stats.get(vm.id) : null;
+    const now = Date.now();
+    // Threads placed after the reading, or so shortly before it that they were still starting, are not in its memory.
+    const readAt = (stats?.at ?? 0) - startupMs;
+    let launched = 0;
+    let starting = 0;
+    for (const [threadId, launch] of this.launches) {
+      if (now - launch.at > launchGraceMs) this.launches.delete(threadId);
+      else if (launch.vmId === vm.id) {
+        if (!listed.has(threadId)) launched++;
+        if (launch.at > readAt) starting++;
+      }
+    }
     // A sleeping VM runs nothing. One that is not connected yet, as after VM Bridge restarts, counts the turns
     // its last saved shell had, so it does not look empty until it reconnects.
     const running = vm.state === "sleeping" ? 0 : threadsOf(shell).filter(isWorking).length;
@@ -1170,6 +1178,9 @@ export class Hub extends EventEmitter<HubEvents> {
       vcpus: stats?.cpu?.cores ?? labelVcpus(providers[vm.provider].sizes[vm.size]),
       memory: stats?.memory ?? null,
       disk: stats?.disk ?? this.stats.lastDisk(vm.id),
+      cpuPressure: stats?.cpuPressure ?? null,
+      memoryPressure: stats?.memoryPressure ?? null,
+      starting,
     };
   }
 

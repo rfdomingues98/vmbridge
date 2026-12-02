@@ -19,6 +19,7 @@ echo @memory.max; cat $cg/memory.max
 echo @memory.current; cat $cg/memory.current
 echo @memory.stat; grep '^inactive_file ' $cg/memory.stat
 echo @psi; cat $cg/memory.pressure || cat /proc/pressure/memory
+echo @cpu.psi; cat $cg/cpu.pressure || cat /proc/pressure/cpu
 echo @cpu.max; cat $cg/cpu.max
 echo @nproc; nproc || getconf _NPROCESSORS_ONLN
 echo @df; df -Pk ${checkoutRoot}
@@ -138,8 +139,9 @@ function gpus(parts: Map<string, string>): GpuStats[] {
 export function parseStats(output: string, at: number): VmStats {
   const parts = sections(output);
   const mem = memory(parts);
-  const pressure = number(parts.get("psi")?.match(/^some avg10=([\d.]+)/m)?.[1]);
-  return { at, memory: mem, memoryPressure: pressure, cpu: cpu(parts), disk: disk(parts), highMemory: highMemory(mem, pressure), gpus: gpus(parts) };
+  const someAvg10 = (part: string) => number(parts.get(part)?.match(/^some avg10=([\d.]+)/m)?.[1]);
+  const pressure = someAvg10("psi");
+  return { at, memory: mem, memoryPressure: pressure, cpuPressure: someAvg10("cpu.psi"), cpu: cpu(parts), disk: disk(parts), highMemory: highMemory(mem, pressure), gpus: gpus(parts) };
 }
 
 /**

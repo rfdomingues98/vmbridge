@@ -179,6 +179,9 @@ export class Fleet extends EventEmitter<FleetEvents> {
     vcpus: labelVcpus(providers[vm.provider].sizes[vm.size]),
     memory: null,
     disk: null,
+    cpuPressure: null,
+    memoryPressure: null,
+    starting: 0,
   });
 
   /** Why new VMs and wakes are refused now, such as a spent budget (see `Budget.refusal`). Null: they are not. */
@@ -1019,7 +1022,7 @@ export class Fleet extends EventEmitter<FleetEvents> {
 
   /**
    * The VM a new top-level thread of this project runs on (see `choose`): one of the project's VMs with
-   * room, waking it if it sleeps, else another VM like the primary (one with room, or a new one; see `addVm`), else the
+   * room, waking it if it sleeps, else another VM of the configured provider and size (one with room, or a new one; see `addVm`), else the
    * least loaded one with a notice.
    * Threads already running never move. `placed` runs before the next placement for this project starts,
    * so it can count the thread toward that VM's load before T3 reports it.
@@ -1055,8 +1058,8 @@ export class Fleet extends EventEmitter<FleetEvents> {
         const choice = choose(loads, !holders.length && project.vms.length < maxVmsPerProject && Date.now() >= retryAt);
         if (!choice) throw new Error("None of this project's VMs could start, and VM Bridge could not add one.");
         if (choice.kind === "create") {
-          const like = this.store.vm(primary);
-          const target = like && !this.settingUp(like.provider) ? { provider: like.provider, size: like.size } : this.placement(project.url);
+          // The provider and size the settings ask for now, not the primary's: a size changed since applies to new VMs.
+          const target = this.placement(project.url);
           let vmId: string | undefined;
           try {
             vmId = await this.addVm(project, progress, { ...target, discardOnError: true });

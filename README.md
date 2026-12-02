@@ -85,16 +85,27 @@ Start a thread in T3 Code and VM Bridge puts its repository on a VM.
 
 VMs are not tied to one repository. New VMs get each provider's default size (listed in
 [docs/PROVIDERS.md](docs/PROVIDERS.md)) unless you pick a size under **Settings**, **VMs** or for a
-repository. A VM has room while it runs fewer than 2 turns per vCPU, uses under 80% of its memory and
-has at least 3 GB of disk free. In our tests, 2 turns per vCPU took 1.5x to 2x as long as one turn
-alone, 3 per vCPU took 2x, and 4 per vCPU took over 3x, with tests starting to fail.
+repository. A VM has room while all of these hold:
+
+- Its tasks wait for a CPU under 20% of the time (CPU pressure, PSI `some avg10`). CPU use is no guide:
+  it is full at 2 turns and cannot tell 2 from 20, while pressure stays low as long as turns mostly wait
+  on their model. Without PSI, the VM takes fewer than 2 turns per vCPU instead.
+- It runs fewer than 4 turns per vCPU, however low the pressure.
+- Under 80% of its memory is used, counting 1 GB for each thread placed since the last reading, so a batch
+  of threads started at once spreads before the readings catch up, and tasks stall on memory under 10% of
+  the time.
+- At least 3 GB of disk is free.
+
+In our tests, 2 turns per vCPU took 1.5x to 2x as long as one turn alone, 3 per vCPU took 2x, and 4 per
+vCPU took over 3x, with tests starting to fail. VMs are read every 30 s.
 
 - A repository that needs a VM goes on an existing VM of the provider and size it uses that has room,
   the least loaded awake one first, then a sleeping one, which is woken. VM Bridge makes a new VM only
   when none has room. Each repository gets its own folder, such as `/workspace/my-app`.
 - New threads and OpenCode worktrees go to the least loaded of the repository's VMs with room. With
   no room anywhere, the repository spreads to another VM, one with room that other repositories use
-  or a new one, up to 4 per repository.
+  or a new one, up to 8 per repository. A new VM gets the provider and size set now, even when the
+  repository's other VMs were made at another size.
 - If the provider refuses a new VM (quota, billing), the thread goes to the least loaded VM, and
   its setup shows why it may be slow. VM Bridge tries adding a VM again after 10 minutes.
 - Threads never move. A thread's worktree, branch and unpushed changes stay on the VM it started on.
