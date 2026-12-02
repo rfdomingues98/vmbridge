@@ -21,6 +21,7 @@ import { ProviderLogo } from "./brand.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Devices } from "./Devices.tsx";
 import { Environment } from "./Environment.tsx";
+import { McpServers } from "./McpServers.tsx";
 import { Page, Section, type Tab } from "./Page.tsx";
 
 export type SettingsTab = "vms" | "repos" | "env" | "devices" | "addresses" | "password";
@@ -41,6 +42,7 @@ export function Settings({ overview, traffic, onLoggedOut }: { overview: Overvie
       {tab === "vms" && <VmSettings overview={overview} />}
       {tab === "repos" && <RepoRules overview={overview} />}
       {tab === "env" && <Environment overview={overview} />}
+      {tab === "env" && <McpServers overview={overview} />}
       {tab === "devices" && <Devices overview={overview} traffic={traffic} />}
       {tab === "addresses" && <Addresses />}
       {tab === "password" && <Password source={overview.passwordSource} onLoggedOut={onLoggedOut} />}

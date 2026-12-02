@@ -22,6 +22,7 @@ Website and docs: [vmbridge.ordinity.com](https://vmbridge.ordinity.com)
 - One dashboard, behind a password, for providers, GitHub, agent sign-ins, pairing devices and a
   live view of your VMs.
 - Environment variables you set once reach every VM, for agents and shells.
+- Remote MCP servers you add once reach Claude Code, Codex and OpenCode on every VM.
 - Agent skills from [skills.sh](https://skills.sh), from this machine or uploaded in the dashboard
   reach every VM, for Claude Code and Codex.
 - Your global `AGENTS.md` and `CLAUDE.md`, pasted in the dashboard or read from this machine, can
@@ -147,6 +148,16 @@ Sleeping VMs apply it when they wake, before serving anything. Values are stored
 secrets and never shown again. To add many at once, paste a `.env` file or a block of
 `export NAME=value` lines into the name field, check the list, and save them together. Names VM
 Bridge sets itself, such as `PATH`, `HOME`, `CLAUDE_CONFIG_DIR` or `GH_TOKEN`, are refused.
+
+## MCP servers
+
+Under **Settings**, **Environment**, add a remote MCP server with a name, its streamable HTTP URL and,
+if it needs a key, the name of an environment variable that holds it, such as `HUB_MCP_TOKEN`. Set
+that variable above. Claude Code, Codex and OpenCode on every VM get the server, sending
+`Authorization: Bearer` with the variable's value; their config files hold only its name. VMs apply
+a change as they do one to environment variables. Removing a server takes it off every VM, and
+servers you added on a VM yourself are left alone. Codex's server list is its system config,
+`/etc/codex/config.toml`, so it needs root or `sudo` on the VM.
 
 ## Skills
 

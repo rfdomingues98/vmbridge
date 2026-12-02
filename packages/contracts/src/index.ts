@@ -93,6 +93,19 @@ export type ProviderSetup =
   | { state: "failed"; reason: string };
 
 /** Where new VMs for one GitHub repository go. Null fields fall back to the defaults. */
+/**
+ * A remote MCP server every VM's agents get, set in the dashboard. Its key is an environment variable from the dashboard,
+ * named here, so the agents' configs never hold it.
+ */
+export interface McpServer {
+  /** Its name in the agents' configs: letters, digits, `-` and `_`. */
+  name: string;
+  /** Its streamable HTTP endpoint. */
+  url: string;
+  /** The environment variable whose value the agents send as `Authorization: Bearer`, or null for none. */
+  tokenVar: string | null;
+}
+
 export interface RepoRule {
   /** `owner/name` */
   repo: string;
@@ -526,6 +539,8 @@ export interface Overview {
   agents: AgentProfile[];
   /** Names of the environment variables every VM gets. Their values never leave VM Bridge's server. */
   env: string[];
+  /** Remote MCP servers every VM's agents get. */
+  mcpServers: McpServer[];
   settings: BridgeSettings;
   clients: ClientInfo[];
   /** T3 clients keep reaching VM Bridge but never open a connection, as when their browser refuses its answers. */

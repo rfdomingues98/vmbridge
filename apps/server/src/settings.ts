@@ -1,5 +1,5 @@
 import type { Sql } from "./sql.ts";
-import { machineNameMaxLength, type AgentFeedbackMode, type AgentKind, type GitHubAccount, type ProviderId, type RepoRule, type VmSize } from "@vmbridge/contracts";
+import { machineNameMaxLength, type AgentFeedbackMode, type McpServer, type AgentKind, type GitHubAccount, type ProviderId, type RepoRule, type VmSize } from "@vmbridge/contracts";
 import { Encryption } from "./encryption.ts";
 import type { KeybindingRule } from "./gateway/keybindings.ts";
 import type { ServerConfig, Wire } from "./gateway/types.ts";
@@ -42,6 +42,8 @@ interface SettingValues {
   agentFeedback: AgentFeedbackMode;
   /** The sign-in profile each agent uses on every VM (see agent-auth/profiles.ts). */
   agentProfiles: Partial<Record<AgentKind, string>>;
+  /** Remote MCP servers every VM's agents get. Their keys are environment variables, in the `env` secret. */
+  mcpServers: McpServer[];
   /** Agents whose global instructions file on this machine every VM gets. */
   instructionSync: Partial<Record<AgentKind, boolean>>;
   /** Every skill in this machine's skill folders is installed, and removed when its folder goes. */
@@ -96,6 +98,7 @@ const defaults: { [K in keyof SettingValues]: () => SettingValues[K] } = {
   t3Settings: () => ({}),
   agentFeedback: () => "off",
   agentProfiles: () => ({}),
+  mcpServers: () => [],
   instructionSync: () => ({}),
   syncLocalSkills: () => false,
   fallbackConfig: () => null,

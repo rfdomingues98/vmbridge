@@ -40,6 +40,7 @@ import type { Store, VmRow } from "./store.ts";
 import type { Traffic } from "./traffic.ts";
 import type { Usage } from "./usage.ts";
 import type { Budget } from "./budget.ts";
+import { mcpServerProblem } from "./vm/mcp.ts";
 import { envNameProblem, envValueProblem } from "./vm/runtime.ts";
 import type { SkillsState } from "./vm/skills.ts";
 import { describeOpenCodeSessions, type OpenCodeSessions } from "./vm/opencode-sessions.ts";
@@ -488,6 +489,27 @@ export class Admin {
       return json(Object.keys(envVars(secrets)));
     }
 
+    // Remote MCP servers for every VM's agents. Their keys are environment variables, named here and set above.
+    if (section === "mcp" && id && !action) {
+      const name = decodeURIComponent(id);
+      if (method === "PUT") {
+        const input = await body(request);
+        if (typeof input.url !== "string") throw new BadRequest("Give the server's URL.");
+        if (input.tokenVar !== undefined && input.tokenVar !== null && typeof input.tokenVar !== "string") throw new BadRequest("The key variable must be text.");
+        const server = { name, url: input.url.trim(), tokenVar: (input.tokenVar as string | null | undefined)?.trim() || null };
+        const problem = mcpServerProblem(server);
+        if (problem) throw new BadRequest(problem);
+        const servers = settings.get("mcpServers");
+        const index = servers.findIndex((entry) => entry.name === name);
+        settings.set("mcpServers", index < 0 ? [...servers, server] : servers.with(index, server));
+      } else if (method === "DELETE") {
+        settings.set("mcpServers", settings.get("mcpServers").filter((entry) => entry.name !== name));
+      } else return json({ error: "Not found." }, 404);
+      fleet.emit("changed");
+      void hub.credentialsChanged().catch(() => {});
+      return json(settings.get("mcpServers"));
+    }
+
     if (path === "/agents" && method === "POST") {
       const input = await body(request);
       const name = input.name === undefined ? "" : text(input.name, "The name");
@@ -861,6 +883,7 @@ export class Admin {
       github: secrets.has("github.token") ? settings.get("github") : null,
       agents,
       env: Object.keys(envVars(secrets)),
+      mcpServers: settings.get("mcpServers"),
       settings: {
         machineName: settings.get("machineName"),
         vmSize: settings.get("vmSize"),

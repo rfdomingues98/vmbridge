@@ -1504,17 +1504,22 @@ printf '%s' "$base"`,
     }
   }
 
-  /** What VM Bridge gives a VM on `provider`. Kubi VMs also get the agents' screen tools, and Kubi's key for agents when set. */
+  /**
+   * What VM Bridge gives a VM on `provider`, including the dashboard's MCP servers. Kubi VMs also get the agents' screen
+   * tools, and Kubi's key for agents when set.
+   */
   private async credentials(provider: ProviderId): Promise<VmCredentials> {
     const token = this.secrets.get("github.token");
     const account = this.settings.get("github");
     const github = token && account ? { token, login: account.login, name: account.name ?? account.login, email: account.email } : undefined;
     const env = envVars(this.secrets);
+    const mcp = this.settings.get("mcpServers");
     const kubiKey = provider === "kubi" ? providerValues(this.settings, this.secrets, provider).agentKey : undefined;
     const credentials: VmCredentials = {
       ...(await this.agents.vmSecrets()),
       github,
       ...(Object.keys(env).length ? { env } : {}),
+      ...(mcp.length ? { mcp } : {}),
       ...(provider === "kubi" ? { screen: kubiKey ? { kubiKey } : {} } : {}),
     };
     const fingerprint = credentialsFingerprint(credentials, this.store.encryption);

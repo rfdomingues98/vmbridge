@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexConfig, opencodeConfig, screenToolsFiles } from "../src/vm/screen-tools.ts";
+import { codexConfig, opencodeConfig } from "../src/vm/mcp.ts";
+import { screenServers, screenToolsFiles } from "../src/vm/screen-tools.ts";
 
-const withKey = { screenId: "scr_1", kubi: true };
-const withoutKey = { screenId: "scr_1", kubi: false };
+const withKey = screenServers({ screenId: "scr_1", kubi: true });
+const withoutKey = screenServers({ screenId: "scr_1", kubi: false });
 
 describe("agent configs on Kubi VMs", () => {
   test("Codex gets the browser and desktop on display :0, and Kubi's server with the key from the environment", () => {
@@ -39,7 +40,7 @@ describe("the desktop server", () => {
   async function talk(requests: object[]) {
     const dir = mkdtempSync(join(tmpdir(), "vmbridge-desktop-"));
     dirs.push(dir);
-    writeFileSync(join(dir, "server.cjs"), screenToolsFiles(withKey)["/workspace/.vmbridge/desktop-mcp.cjs"]!);
+    writeFileSync(join(dir, "server.cjs"), screenToolsFiles()["/workspace/.vmbridge/desktop-mcp.cjs"]!);
     writeFileSync(join(dir, "xdotool"), `#!/bin/sh\necho "$DISPLAY $*" >> "${dir}/xdotool.log"\n`);
     chmodSync(join(dir, "xdotool"), 0o755);
     const input = requests.map((request) => `${JSON.stringify({ jsonrpc: "2.0", ...request })}\n`).join("");

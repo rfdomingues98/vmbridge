@@ -141,6 +141,44 @@ describe("VM setup", () => {
     expect(log("npm.log").filter((line) => line.includes("@playwright/mcp"))).toHaveLength(1);
   });
 
+  test("every VM's agents get the dashboard's MCP servers, with the key only in the env file, until they are removed", async () => {
+    writeFileSync(join(dir, "bin", "sudo"), '#!/bin/sh\necho "$*" >> "$SUDO_LOG"\n');
+    chmodSync(join(dir, "bin", "sudo"), 0o755);
+    env.SUDO_LOG = join(dir, "sudo.log");
+    mkdirSync(vmFile("claude"), { recursive: true });
+    writeFileSync(vmFile("claude/.claude.json"), JSON.stringify({ mcpServers: { mine: { type: "stdio", command: "mine" } } }));
+    const claude = () => JSON.parse(readFileSync(vmFile("claude/.claude.json"), "utf8")) as { mcpServers: Record<string, unknown> };
+    const hub = { name: "hub", url: "https://hub.example/mcp", tokenVar: "HUB_MCP_TOKEN" };
+    const open = { name: "docs", url: "https://docs.example/mcp", tokenVar: null };
+
+    await prepareVm(box, "1.0.0", { env: { HUB_MCP_TOKEN: "hub_secret" }, mcp: [hub, open] }, "fingerprint");
+    expect(runs.at(-1)!.stderr).not.toContain("Could not register MCP servers");
+    expect(claude().mcpServers).toEqual({
+      mine: { type: "stdio", command: "mine" },
+      hub: { type: "http", url: "https://hub.example/mcp", headers: { Authorization: "Bearer ${HUB_MCP_TOKEN}" } },
+      docs: { type: "http", url: "https://docs.example/mcp" },
+    });
+    expect(Bun.TOML.parse(readFileSync(vmFile("codex-system.toml"), "utf8"))).toEqual({
+      mcp_servers: { hub: { url: "https://hub.example/mcp", bearer_token_env_var: "HUB_MCP_TOKEN" }, docs: { url: "https://docs.example/mcp" } },
+    });
+    expect(log("sudo.log")).toEqual([`-n install -D -m 644 ${dir}/.vmbridge/codex-system.toml /etc/codex/config.toml`]);
+    expect(readFileSync(vmFile("env"), "utf8")).toContain(`export OPENCODE_CONFIG='${dir}/.vmbridge/opencode.json'`);
+    for (const file of ["opencode.json", "codex-system.toml", "claude/.claude.json", "claude-mcp.json"]) {
+      expect(readFileSync(vmFile(file), "utf8")).not.toContain("hub_secret");
+    }
+    // No screen tools on this VM.
+    expect(existsSync(vmFile("browser-mcp.sh"))).toBe(false);
+
+    // One server removed, then all: VM Bridge's go, the user's own stays.
+    await prepareVm(box, "1.0.0", { mcp: [open] }, "fingerprint");
+    expect(Object.keys(claude().mcpServers)).toEqual(["mine", "docs"]);
+    await prepareVm(box, "1.0.0", {}, "fingerprint");
+    expect(Object.keys(claude().mcpServers)).toEqual(["mine"]);
+    expect(JSON.parse(readFileSync(vmFile("opencode.json"), "utf8")).mcp).toEqual({});
+    expect(Bun.TOML.parse(readFileSync(vmFile("codex-system.toml"), "utf8"))).toEqual({});
+    expect(readFileSync(vmFile("env"), "utf8")).not.toContain("OPENCODE_CONFIG=");
+  });
+
   test("other VMs get no screen tools", async () => {
     await prepareVm(box, "1.0.0", {}, "fingerprint");
     for (const file of ["browser-mcp.sh", "desktop-mcp.cjs", "opencode.json", "codex-system.toml", "claude/.claude.json"]) expect(existsSync(vmFile(file))).toBe(false);

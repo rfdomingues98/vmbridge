@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import type { AgentSecrets } from "../agent-auth/profiles.ts";
 import type { Encryption } from "../encryption.ts";
 import type { Box } from "../providers/index.ts";
-import { opencodeConfigPath, screenToolsFiles, screenToolsSetup, type ScreenTools } from "./screen-tools.ts";
+import type { McpServer } from "@vmbridge/contracts";
+import { agentMcpFiles, agentMcpSetup, clearAgentMcp, opencodeConfigPath, remoteServers, type AgentServers } from "./mcp.ts";
+import { legacyKubiServer, screenServers, screenToolsFiles, screenToolsSetup, type ScreenTools } from "./screen-tools.ts";
 
 /** Everything VM Bridge installs or keeps lives here, on the disk that survives sleep. */
 export const root = "/workspace/.vmbridge";
@@ -42,6 +44,8 @@ export interface VmCredentials extends AgentSecrets {
   env?: Record<string, string>;
   /** Set on Kubi VMs only, whose agents get browser and desktop tools (see screen-tools.ts). */
   screen?: { kubiKey?: string };
+  /** Remote MCP servers set in the dashboard, for every VM's agents. Absent rather than empty, as for `env`. */
+  mcp?: McpServer[];
 }
 
 /** Sign-in variables a provider may set on its machines. VM Bridge clears them and sets its own. */
@@ -80,7 +84,7 @@ function managedVars(credentials: VmCredentials): Record<string, string | undefi
     OPENCODE_API_KEY: credentials.opencodeApiKey,
     // The Kubi key for agents: read and control only (see kubi.ts), never the one VM Bridge itself uses.
     KUBI_API_KEY: credentials.screen?.kubiKey,
-    OPENCODE_CONFIG: credentials.screen ? opencodeConfigPath() : undefined,
+    OPENCODE_CONFIG: credentials.screen || credentials.mcp?.length ? opencodeConfigPath() : undefined,
   };
 }
 
@@ -479,11 +483,16 @@ export async function prepareVm(box: Box, t3Version: string, credentials: VmCred
   // A new name each time, as for `put`.
   const incoming = `${codexAuthPath}.incoming-${crypto.randomUUID()}`;
   const tools: ScreenTools | undefined = credentials.screen && { screenId: box.id, kubi: Boolean(credentials.screen.kubiKey) };
+  const screen = tools && screenServers(tools);
+  const servers: AgentServers = { local: { ...screen?.local }, remote: { ...screen?.remote, ...remoteServers(credentials.mcp ?? []) } };
+  const hasServers = Object.keys(servers.local).length + Object.keys(servers.remote).length > 0;
+  // VMs set up before VM Bridge recorded the servers it set may still have Kubi's.
+  const drop = tools && !tools.kubi ? legacyKubiServer() : {};
   const lines = [
     "umask 077",
     `mkdir -p ${root} && chmod 700 ${root}`,
     put,
-    writes({ ...files, ...(tools ? screenToolsFiles(tools) : {}), [`${root}/setup.sh`]: setupScript, [`${root}/start-t3.sh`]: startScript }),
+    writes({ ...files, ...(tools ? screenToolsFiles() : {}), [`${root}/setup.sh`]: setupScript, [`${root}/start-t3.sh`]: startScript }),
     `rm -f ${removed.join(" ")}`,
     `. ${root}/env`,
     // Setup's output goes to stderr: stdout is the report below. A VM that lost T3 since its stamp runs setup again.
@@ -494,7 +503,9 @@ export async function prepareVm(box: Box, t3Version: string, credentials: VmCred
     `  ${installOpenCode}`,
     `  node -e ${quote(enableOpenCodeScript)} ${t3SettingsPath}`,
     "fi",
-    ...(tools ? [screenToolsSetup(tools)] : []),
+    ...(tools ? [screenToolsSetup()] : []),
+    // A VM that had servers and now has none gets empty configs, so the agents drop them.
+    ...(hasServers ? [writes(agentMcpFiles(servers)), agentMcpSetup(servers, drop)] : [clearAgentMcp(drop)]),
   ];
   if (credentials.codexAuthJson) {
     lines.push(

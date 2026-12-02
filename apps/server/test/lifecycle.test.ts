@@ -1319,6 +1319,32 @@ describe("environment variables", () => {
   });
 });
 
+describe("MCP servers", () => {
+  test("an idle VM gets a new server at once, with OpenCode pointed at its config, and loses it when removed", async () => {
+    const { fleet, hub, settings, files, server } = idleFleet();
+    const vm = await fleet.create();
+    await fleet.ensure(vm.id);
+    expect(files[envPath]).not.toContain("OPENCODE_CONFIG");
+
+    settings.set("mcpServers", [{ name: "hub", url: "https://hub.example/mcp", tokenVar: "HUB_MCP_TOKEN" }]);
+    await hub.credentialsChanged();
+    expect(server.restarts).toBe(1);
+    expect(server.env).toContain("export OPENCODE_CONFIG='/workspace/.vmbridge/opencode.json'");
+    expect(JSON.parse(files["/workspace/.vmbridge/opencode.json"]!).mcp.hub).toEqual({
+      type: "remote",
+      url: "https://hub.example/mcp",
+      oauth: false,
+      headers: { Authorization: "Bearer {env:HUB_MCP_TOKEN}" },
+      enabled: true,
+    });
+
+    settings.set("mcpServers", []);
+    await hub.credentialsChanged();
+    expect(server.restarts).toBe(2);
+    expect(server.env).not.toContain("OPENCODE_CONFIG");
+  });
+});
+
 describe("skills", () => {
   /** This machine's skill folder, the only place local skills install from. */
   let root = "";

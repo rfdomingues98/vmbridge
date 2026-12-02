@@ -1,4 +1,5 @@
-import { quote, root } from "./runtime.ts";
+import { claudeServers, type AgentServers, type LocalServer } from "./mcp.ts";
+import { root } from "./runtime.ts";
 
 /**
  * Browser and desktop tools for the agents on a Kubi VM, whose screen is a whole desktop: X display :0 with Chromium
@@ -7,7 +8,8 @@ import { quote, root } from "./runtime.ts";
  * - `desktop`: a small server here that takes screenshots and drives the mouse and keyboard with xdotool.
  * - `kubi`: Kubi's hosted MCP server, only when the user gave a Kubi key for agents. Agents read it from KUBI_API_KEY.
  *
- * Only paths and names go into the agents' configs, never the key. Nothing here runs on other providers' VMs.
+ * Only paths and names go into the agents' configs, never the key. Nothing here runs on other providers' VMs. mcp.ts
+ * registers these servers with the agents, beside the ones set in the dashboard.
  */
 
 export interface ScreenTools {
@@ -25,94 +27,24 @@ const display = ":0";
 const paths = () => ({
   browser: `${root}/browser-mcp.sh`,
   desktop: `${root}/desktop-mcp.cjs`,
-  opencode: `${root}/opencode.json`,
-  claude: `${root}/claude/.claude.json`,
-  codex: "/etc/codex/config.toml",
 });
 
-/** The OpenCode config file Kubi VMs point OPENCODE_CONFIG at. OpenCode merges it with the user's own. */
-export const opencodeConfigPath = () => paths().opencode;
-
-interface LocalServer {
-  command: string;
-  args: string[];
-}
-
-function servers({ screenId, kubi }: ScreenTools) {
+/** The servers a Kubi VM's agents get. Codex and OpenCode pass servers only a few variables, so DISPLAY is set here. */
+export function screenServers({ screenId, kubi }: ScreenTools): AgentServers {
+  const env = { DISPLAY: display };
+  // Starting Chromium can take a few seconds.
   const local: Record<string, LocalServer> = {
-    browser: { command: "bash", args: [paths().browser] },
-    desktop: { command: "node", args: kubi ? [paths().desktop, screenId] : [paths().desktop] },
+    browser: { command: "bash", args: [paths().browser], env, startupTimeoutSec: 30 },
+    desktop: { command: "node", args: kubi ? [paths().desktop, screenId] : [paths().desktop], env, startupTimeoutSec: 30 },
   };
-  return { local, remote: kubi ? { kubi: kubiMcpUrl } : {} };
-}
-
-/** Claude Code's user-level servers, in `.claude.json`. Claude expands `${KUBI_API_KEY}` when it connects. */
-export function claudeServers(tools: ScreenTools) {
-  const { local, remote } = servers(tools);
-  const entries: Record<string, unknown> = {};
-  for (const [name, server] of Object.entries(local)) entries[name] = { type: "stdio", ...server, env: { DISPLAY: display } };
-  for (const [name, url] of Object.entries(remote)) entries[name] = { type: "http", url, headers: { Authorization: "Bearer ${KUBI_API_KEY}" } };
-  return entries;
+  return { local, remote: kubi ? { kubi: { url: kubiMcpUrl, tokenVar: "KUBI_API_KEY" } } : {} };
 }
 
 /**
- * Codex's system config, below the user's own config.toml, so VM Bridge owns the whole file. Codex passes servers only
- * a few variables of its own, so DISPLAY is set here.
+ * Kubi's server as VMs set up before VM Bridge recorded the servers it set have it in `.claude.json`, to remove once
+ * the key is gone (see `agentMcpSetup`).
  */
-export function codexConfig(tools: ScreenTools) {
-  const { local, remote } = servers(tools);
-  // JSON strings are valid TOML basic strings.
-  const string = (value: string) => JSON.stringify(value);
-  const lines = ["# Written by VM Bridge on Kubi VMs, which replaces it each time the VM connects."];
-  for (const [name, server] of Object.entries(local)) {
-    lines.push(
-      "",
-      `[mcp_servers.${name}]`,
-      `command = ${string(server.command)}`,
-      `args = [${server.args.map(string).join(", ")}]`,
-      `env = { DISPLAY = ${string(display)} }`,
-      // Starting Chromium can take a few seconds.
-      "startup_timeout_sec = 30",
-    );
-  }
-  for (const [name, url] of Object.entries(remote)) lines.push("", `[mcp_servers.${name}]`, `url = ${string(url)}`, 'bearer_token_env_var = "KUBI_API_KEY"');
-  return `${lines.join("\n")}\n`;
-}
-
-/** OpenCode's config, which Kubi VMs name in OPENCODE_CONFIG. */
-export function opencodeConfig(tools: ScreenTools) {
-  const { local, remote } = servers(tools);
-  const mcp: Record<string, unknown> = {};
-  for (const [name, server] of Object.entries(local)) {
-    mcp[name] = { type: "local", command: [server.command, ...server.args], environment: { DISPLAY: display }, enabled: true };
-  }
-  for (const [name, url] of Object.entries(remote)) {
-    mcp[name] = { type: "remote", url, oauth: false, headers: { Authorization: "Bearer {env:KUBI_API_KEY}" }, enabled: true };
-  }
-  return `${JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp }, null, 2)}\n`;
-}
-
-/**
- * Sets VM Bridge's servers in Claude Code's `.claude.json`, which Claude itself rewrites, and removes one VM Bridge set
- * before that should be gone, such as `kubi` once the key is removed. A server the user changed is theirs and stays.
- */
-const claudeMergeScript = `const fs = require("fs");
-const [path, set, drop] = process.argv.slice(1).map((value, index) => (index ? JSON.parse(value) : value));
-let config = {};
-try {
-  config = JSON.parse(fs.readFileSync(path, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") process.exit(0);
-}
-if (config === null || typeof config !== "object" || Array.isArray(config)) process.exit(0);
-const servers = { ...config.mcpServers };
-for (const [name, server] of Object.entries(drop)) if (JSON.stringify(servers[name]) === JSON.stringify(server)) delete servers[name];
-const next = { ...config, mcpServers: { ...servers, ...set } };
-if (JSON.stringify(next) === JSON.stringify(config)) process.exit(0);
-// A new name each time, as for \`put\`.
-const temp = path + ".vmbridge-" + require("crypto").randomUUID();
-fs.writeFileSync(temp, JSON.stringify(next, null, 2) + "\\n");
-fs.renameSync(temp, path);`;
+export const legacyKubiServer = () => claudeServers({ local: {}, remote: screenServers({ screenId: "", kubi: true }).remote });
 
 /**
  * The desktop server: MCP over stdio, newline-delimited JSON-RPC, with no dependencies. Coordinates are pixels of the
@@ -302,34 +234,22 @@ fi
 exec ${root}/npm/bin/playwright-mcp --cdp-endpoint http://127.0.0.1:9222 --output-dir "\${TMPDIR:-/tmp}/playwright-mcp" "$@"
 `;
 
-/** The files to write on a Kubi VM. Codex's goes to its own folder first; `screenToolsSetup` copies it into /etc. */
-export function screenToolsFiles(tools: ScreenTools): Record<string, string> {
-  return {
-    [paths().browser]: browserServer(),
-    [paths().desktop]: desktopServer,
-    [paths().opencode]: opencodeConfig(tools),
-    [`${root}/codex-system.toml`]: codexConfig(tools),
-  };
+/** The files to write on a Kubi VM, besides the agents' configs (see mcp.ts). */
+export function screenToolsFiles(): Record<string, string> {
+  return { [paths().browser]: browserServer(), [paths().desktop]: desktopServer };
 }
 
 /**
- * Shell lines installing what the tools need and registering them with Claude Code and Codex, after the files are
- * written. Optional: the VM sets up without them, as with gh. Every step is chained, as set -e does not apply here.
+ * Shell lines installing what the tools need. Optional: the VM sets up without them, as with gh. Every step is chained,
+ * as set -e does not apply here.
  */
-export function screenToolsSetup(tools: ScreenTools) {
-  const without = claudeServers({ ...tools, kubi: false });
-  const withKubi = claudeServers({ ...tools, kubi: true });
-  const set = tools.kubi ? withKubi : without;
-  const drop = Object.fromEntries(Object.entries(withKubi).filter(([name]) => !(name in set)));
+export function screenToolsSetup() {
   const installed = `node -p "require('${root}/npm/lib/node_modules/@playwright/mcp/package.json').version" 2>/dev/null`;
-  const { claude, codex } = paths();
   return `screen_tools() {
   { command -v xdotool >/dev/null && command -v scrot >/dev/null; } ||
     { sudo -n apt-get update -qq && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xdotool scrot; } || return 1
   [ "$(${installed})" = ${playwrightMcpVersion} ] ||
-    npm install -g --prefix ${root}/npm --no-audit --no-fund --loglevel=error @playwright/mcp@${playwrightMcpVersion} || return 1
-  mkdir -p ${root}/claude && node -e ${quote(claudeMergeScript)} ${claude} ${quote(JSON.stringify(set))} ${quote(JSON.stringify(drop))} || return 1
-  cmp -s ${root}/codex-system.toml ${codex} || sudo -n install -D -m 644 ${root}/codex-system.toml ${codex}
+    npm install -g --prefix ${root}/npm --no-audit --no-fund --loglevel=error @playwright/mcp@${playwrightMcpVersion}
 }
 screen_tools >&2 || echo "Could not set up the browser and desktop tools for agents. Setup goes on without them." >&2`;
 }
