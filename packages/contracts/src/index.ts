@@ -92,7 +92,6 @@ export type ProviderSetup =
   | { state: "ready" }
   | { state: "failed"; reason: string };
 
-/** Where new VMs for one GitHub repository go. Null fields fall back to the defaults. */
 /**
  * A remote MCP server every VM's agents get, set in the dashboard. Its key is an environment variable from the dashboard,
  * named here, so the agents' configs never hold it.
@@ -106,6 +105,7 @@ export interface McpServer {
   tokenVar: string | null;
 }
 
+/** Where new VMs for one GitHub repository go. Null fields fall back to the defaults. */
 export interface RepoRule {
   /** `owner/name` */
   repo: string;
