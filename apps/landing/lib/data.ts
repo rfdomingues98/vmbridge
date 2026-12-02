@@ -340,7 +340,7 @@ export const faq = [
   {
     question: "Does each repository get its own VM?",
     answer:
-      "No. A repository goes on an existing VM of the provider and size it uses when that VM has room: fewer than 2 running turns per vCPU, under 80% of its memory used and 3 GB of disk free. VM Bridge makes a new VM only when none has room. A busy repository spreads over up to 4 VMs, and each new thread goes to the least loaded one with room. If no VM can be added, the thread runs on the least loaded VM and says it may be slow. Running threads never move.",
+      "No. A repository goes on an existing VM of the provider and size it uses when that VM has room: its tasks wait for a CPU under 20% of the time, it runs fewer than 4 turns per vCPU, under 80% of its memory is used and 3 GB of disk is free. VM Bridge makes a new VM only when none has room. A busy repository spreads over up to 8 VMs, and each new thread goes to the least loaded one with room. If no VM can be added, the thread runs on the least loaded VM and says it may be slow. Running threads never move.",
   },
   {
     question: "How do sleep and wake work?",

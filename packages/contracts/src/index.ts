@@ -269,6 +269,8 @@ export interface VmStats {
   memory: Usage | null;
   /** Share of the last 10 s some task waited on memory (PSI `some avg10`), 0 to 100. Null without PSI. */
   memoryPressure: number | null;
+  /** Share of the last 10 s some task waited for a CPU (PSI `some avg10`), 0 to 100. Null without PSI. */
+  cpuPressure: number | null;
   /** CPU use over one second as a share of all cores, 0 to 1. */
   cpu: { usage: number; cores: number } | null;
   /** The filesystem holding /workspace. */

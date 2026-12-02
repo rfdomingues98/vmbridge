@@ -763,6 +763,7 @@ function Resources({ stats, now }: { stats: VmStats | null; now: number }) {
         <div className="flex flex-col gap-3">
           {stats.memory && <Meter label="Memory" value={usage(stats.memory)} share={stats.memory.used / stats.memory.total} high={stats.highMemory} />}
           {stats.memoryPressure !== null && <Reading label="Memory pressure" value={`${stats.memoryPressure.toFixed(1)}%`} high={stats.memoryPressure >= 10} />}
+          {stats.cpuPressure !== null && <Reading label="CPU pressure" value={`${stats.cpuPressure.toFixed(1)}%`} high={stats.cpuPressure >= 20} />}
           {stats.cpu && (
             <Meter
               label="CPU"
