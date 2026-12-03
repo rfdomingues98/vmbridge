@@ -70,6 +70,37 @@ const forwardable =
 /** Stands in for a T3 server's epoch in the empty tab list of a VM that is not awake. */
 const asleepEpoch = "vmbridge-asleep";
 const mutation = /\.(create|write|mutate|switch|remove|stop|forceStop|pull$|runStackedAction$|preparePullRequestThread$|publishRepository$)/i;
+/**
+ * Pull request calls that only read or change the pull request on GitHub, so any VM with the project's checkout answers
+ * them alike. T3 Code names just the project in them, not the thread whose agent opened the pull request. Review guides
+ * are left out: each T3 server keeps its own.
+ */
+const awakePullRequestCalls = [
+  "pullRequests.routing",
+  "pullRequests.summary",
+  "pullRequests.stack",
+  "pullRequests.detail",
+  "pullRequests.preview",
+  "pullRequests.checks",
+  "pullRequests.activity",
+  "pullRequests.threadComments",
+  "pullRequests.diffFileContents",
+  "pullRequests.filesViewed",
+  "pullRequests.changeBreakdown",
+  "pullRequests.reviewerCandidates",
+  "pullRequests.labelCandidates",
+  "pullRequests.setFilesViewed",
+  "pullRequests.runAction",
+  "pullRequests.update",
+  "pullRequests.comment",
+  "pullRequests.updateComment",
+  "pullRequests.submitReview",
+  "pullRequests.replyToThread",
+  "pullRequests.setReaction",
+  "pullRequests.setThreadResolution",
+  "pullRequests.requestReviewers",
+  "pullRequests.setLabels",
+];
 const scheduleMutations = new Set(["scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.runNow"]);
 
 interface Card {
@@ -165,6 +196,10 @@ export class Rpc {
       "pullRequests.list": (call) => this.pullRequestList(call),
       "pullRequests.subscribeRefreshes": (call) => this.refreshes(call),
       "pullRequests.subscribeLinkedThreadRefreshes": (call) => this.refreshes(call),
+      "pullRequests.linkedThreads": (call) => this.linkedThreads(call),
+      "pullRequests.invalidate": (call) => this.pullRequestBroadcast(call),
+      "pullRequests.reportState": (call) => this.pullRequestBroadcast(call),
+      "pullRequests.routingIdentity": (call) => this.pullRequestOnAwakeVm(call),
       // A project with no awake checkout has no changes to show, as its VCS status already says.
       "review.getDiffPreview": (call) => {
         const target = this.unreachableProject(call);
@@ -216,6 +251,7 @@ export class Rpc {
       "assets.createUrl": (call) => this.assetUrl(call),
     };
     for (const [tag, card] of Object.entries(cards)) this.local[tag] = (call) => this.answerCard(call, card);
+    for (const tag of awakePullRequestCalls) this.local[tag] ??= (call) => this.pullRequestOnAwakeVm(call);
   }
 
   async handle(client: RpcClient, frame: Frame) {
@@ -902,6 +938,50 @@ export class Rpc {
   }
 
   /**
+   * The awake VMs holding the project a pull request call names, primary first. All of them when it names none, as
+   * `pullRequests.routingIdentity` does: it asks only which account a host's credential is, the same on every VM.
+   */
+  private awakePullRequestVms(payload: Wire) {
+    const reference = (payload.reference ?? payload) as Wire;
+    const projectId = str(reference.projectId);
+    const project = projectId ? this.hub.store.project(projectId) : null;
+    if (projectId && !project) return [];
+    const vmIds = project ? project.vms.map((entry) => entry.vmId) : this.hub.fleet.connected();
+    return vmIds.filter((vmId) => this.hub.fleet.backend(vmId));
+  }
+
+  /**
+   * A pull request call goes to the project's primary VM when it is awake, otherwise to another awake VM of the
+   * project, since an agent on any of them may have opened the pull request and each reads GitHub alike. With none
+   * awake it is routed as before, which refuses a read rather than waking a VM for it.
+   */
+  private pullRequestOnAwakeVm(call: Call) {
+    const [vmId] = this.awakePullRequestVms(call.payload);
+    if (vmId) return this.forward(call, vmId);
+    if (call.tag === "pullRequests.routingIdentity") throw new Error("No VM is awake to check this account. Sending a message wakes one.");
+    return this.forward(call);
+  }
+
+  /** The threads linked to a pull request, from every awake VM of its project: each VM knows only its own threads. */
+  private async linkedThreads(call: Call) {
+    const vmIds = new Set(this.awakePullRequestVms(call.payload));
+    const answers = await this.awakeAnswers<{ threads?: Wire[] }>(call.tag, (vmId) => (vmIds.has(vmId) ? call.payload : null));
+    const threads = new Map<string, Wire>();
+    for (const { value } of answers) for (const thread of value?.threads ?? []) threads.set(String(thread.id), thread);
+    this.reply(call, { threads: [...threads.values()] });
+  }
+
+  /**
+   * A pull request's cache invalidation or newly seen state reaches every awake VM of its project, any of which may
+   * have answered reads of it. Sleeping VMs are not woken for it.
+   */
+  private async pullRequestBroadcast(call: Call) {
+    const vmIds = new Set(this.awakePullRequestVms(call.payload));
+    await this.awakeAnswers(call.tag, (vmId) => (vmIds.has(vmId) ? call.payload : null));
+    this.reply(call, null);
+  }
+
+  /**
    * T3 clients detach a thread's agent sessions, and wait for it, before they delete the thread. A VM that is not
    * connected has no session to detach until it connects, so the detach is held like the delete, to reach it just
    * before the delete, instead of waking it. A connected VM gets it at once, as any stop.
@@ -920,8 +1000,8 @@ export class Rpc {
     return checkout && this.files?.search(checkout.project, checkout.branch, checkout.folder, payload, worktree);
   }
 
-  /** Routes a request to its VM, waking the VM only for requests that change something. */
-  private async forward(call: Call) {
+  /** Routes a request to its VM, or to `chosen`, waking the VM only for requests that change something. */
+  private async forward(call: Call, chosen?: string) {
     const { tag, payload, client } = call;
     const scheduled = scheduleMutations.has(tag);
     if (!scheduled && !forwardable.test(tag) && tag !== "worktreeSetup.cancel" && tag !== "sourceControl.appAccess" && tag !== "sourceControl.lookupRepository") {
@@ -947,7 +1027,9 @@ export class Rpc {
     const progress = (detail: string) => launching && this.hub.reportSetup(launching, detail);
     progress("Finding a VM for this project");
 
-    const routed = scheduled
+    const routed = chosen
+      ? { vmId: chosen, payload: this.hub.into(payload, chosen) }
+      : scheduled
       ? await this.hub.scheduleTarget(tag, payload).then((vmId) => ({ vmId, payload: this.hub.into(payload, vmId) }))
       : await this.hub.prepare(tag, payload, mutating, progress);
     const { vmId } = routed;
