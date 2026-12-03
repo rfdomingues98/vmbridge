@@ -257,6 +257,7 @@ export class T3Gateway {
     }
     const thread = /^\/api\/orchestration\/threads\/([^/]+)(?:\/(bounded|history|transcript))?$/.exec(path);
     if (thread && request.method === "GET") return this.thread(decodeURIComponent(thread[1]!), thread[2], url);
+    if (path === "/api/pull-requests/diff" && request.method === "POST") return this.pullRequestDiff(request);
     seen.failure = "not a route VM Bridge serves";
     return json({ error: "unsupported_bridge_route" }, 404);
   }
@@ -399,6 +400,36 @@ export class T3Gateway {
     const value = (await upstream.json()) as Wire;
     if (upstream.ok && !view && !value.hasMoreHistory && value.projection) this.hub.cacheProjection(threadId, vmId, value.projection);
     return json(this.hub.out(value, vmId), upstream.status);
+  }
+
+  /**
+   * A pull request's diff, which T3 reads over HTTP rather than its socket, from an awake VM of the project, the primary
+   * first, as for the pull request's other reads. With none awake it starts waking the primary and says so at once.
+   */
+  private async pullRequestDiff(request: Request) {
+    const payload = (await request.json().catch(() => null)) as Wire | null;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return json({ error: "invalid_request" }, 400);
+    const [vmId] = this.hub.pullRequestVms(payload);
+    const backend = vmId ? this.hub.fleet.backend(vmId) : undefined;
+    if (!vmId || !backend) {
+      const project = typeof payload.projectId === "string" ? this.hub.store.project(payload.projectId) : null;
+      const primary = project?.vms[0]?.vmId;
+      const waking = primary ? this.hub.prewake(primary, "pull request diff opened") : false;
+      const detail = waking
+        ? "Waking this project's VM. The changes load once it is up."
+        : primary
+          ? "This project's VMs are asleep. Sending a message in one of its threads wakes one."
+          : "This project is not on a VM yet.";
+      return json({ _tag: "PullRequestOperationError", operation: "diff", detail }, 502);
+    }
+    const upstream = await backend.http("/api/pull-requests/diff", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(this.hub.into(payload, vmId)),
+      // A large pull request's diff can take GitHub a while.
+      signal: AbortSignal.timeout(120_000),
+    });
+    return new Response(await upstream.text(), { status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" } });
   }
 
   opened(socket: ClientSocket) {

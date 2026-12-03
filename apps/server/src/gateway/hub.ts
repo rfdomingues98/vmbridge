@@ -1241,6 +1241,19 @@ export class Hub extends EventEmitter<HubEvents> {
    * running (`Fleet.ensure`). It holds no lease: the wake marks the VM active, so the idle sweep puts it back to sleep
    * after the usual idle minutes when no message comes. Never throws; a failed wake is logged by the fleet.
    */
+  /**
+   * The awake VMs holding the project a pull request call names, primary first. All of them when it names none, as
+   * `pullRequests.routingIdentity` does: it asks only which account a host's credential is, the same on every VM.
+   */
+  pullRequestVms(payload: Wire) {
+    const reference = (payload.reference ?? payload) as Wire;
+    const projectId = str(reference.projectId);
+    const project = projectId ? this.store.project(projectId) : null;
+    if (projectId && !project) return [];
+    const vmIds = project ? project.vms.map((entry) => entry.vmId) : this.fleet.connected();
+    return vmIds.filter((vmId) => this.fleet.backend(vmId));
+  }
+
   /** Starts waking a sleeping VM without waiting for it. True when the VM is now on its way up. */
   prewake(vmId: string, reason: string) {
     // Only asleep: an awake VM needs nothing, a waking one is already on its way, and a failed one waits for a message.
