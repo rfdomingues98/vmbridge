@@ -1241,12 +1241,16 @@ export class Hub extends EventEmitter<HubEvents> {
    * running (`Fleet.ensure`). It holds no lease: the wake marks the VM active, so the idle sweep puts it back to sleep
    * after the usual idle minutes when no message comes. Never throws; a failed wake is logged by the fleet.
    */
+  /** Starts waking a sleeping VM without waiting for it. True when the VM is now on its way up. */
   prewake(vmId: string, reason: string) {
     // Only asleep: an awake VM needs nothing, a waking one is already on its way, and a failed one waits for a message.
-    if (this.store.vm(vmId)?.state !== "sleeping") return;
-    if (this.budget && !this.budget.allowsEarlyWake()) return;
+    const state = this.store.vm(vmId)?.state;
+    if (state === "starting" || state === "provisioning") return true;
+    if (state !== "sleeping") return false;
+    if (this.budget && !this.budget.allowsEarlyWake()) return false;
     this.traffic.record({ kind: "system", operation: `Waking VM early: ${reason}`, vmId });
     void this.fleet.ensure(vmId).catch(() => {});
+    return true;
   }
 
   /** `prewake` for the VM a thread is on. Not for a thread no VM holds yet, nor an archived one. */

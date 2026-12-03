@@ -706,15 +706,20 @@ export class Rpc {
 
   /**
    * Pull request refreshes from every awake VM. Each VM counts its own, so the client gets one fleet count that
-   * moves whenever any of them does.
+   * moves whenever any of them does. It moves too when a VM wakes: T3 sends nothing until its own count moves, and the
+   * client keeps a pull request read that failed while every VM of its project slept until the count moves.
    */
   private refreshes(call: Call) {
     let revision = 0;
-    this.fanIn(call, () => this.chunk(call, ++revision));
+    const bump = () => this.chunk(call, ++revision);
+    this.fanIn(call, bump, bump);
   }
 
-  /** The same stream from every awake VM, and from each VM that wakes later, until the client interrupts. */
-  private fanIn(call: Call, receive: (values: Wire[], vmId: string) => void) {
+  /**
+   * The same stream from every awake VM, and from each VM that wakes later, until the client interrupts. `woke` is told
+   * of each VM that wakes after the stream started.
+   */
+  private fanIn(call: Call, receive: (values: Wire[], vmId: string) => void, woke?: (vmId: string) => void) {
     const upstreams = new Map<string, () => void>();
     const detach = (vmId: string) => {
       upstreams.get(vmId)?.();
@@ -734,10 +739,14 @@ export class Rpc {
         // It disconnected meanwhile.
       }
     };
-    this.hub.on("awake", attach);
+    const awake = (vmId: string) => {
+      attach(vmId);
+      woke?.(vmId);
+    };
+    this.hub.on("awake", awake);
     this.hub.on("offline", detach);
     call.client.cancels.set(String(call.id), () => {
-      this.hub.off("awake", attach);
+      this.hub.off("awake", awake);
       this.hub.off("offline", detach);
       for (const stop of upstreams.values()) stop();
     });
@@ -884,7 +893,7 @@ export class Rpc {
   }
 
   /**
-   * Pull requests are read by each project's primary VM, for the projects the client asked about (or all of them),
+   * Pull requests are read by an awake VM of each project, for the projects the client asked about (or all of them),
    * and merged. A project whose VM is asleep is listed as an error rather than waking it.
    */
   private async pullRequestList(call: Call) {
@@ -897,9 +906,10 @@ export class Rpc {
     const unlisted = (project: Row, message: string) =>
       merged.errors.push({ projectId: project.id, projectTitle: str(project.title) || "Project", message });
     for (const project of asked) {
-      const vmId = this.hub.routeOrNull({ projectId: project.id });
-      if (vmId && this.hub.fleet.backend(vmId)) byVm.set(vmId, [...(byVm.get(vmId) ?? []), project]);
-      else unlisted(project, vmId ? "Its VM is asleep. Sending a message in one of its threads wakes it." : "This project is not on a VM yet.");
+      // Any awake VM of the project lists its pull requests, the primary first, as for one pull request.
+      const [vmId] = this.awakePullRequestVms({ projectId: project.id });
+      if (vmId) byVm.set(vmId, [...(byVm.get(vmId) ?? []), project]);
+      else unlisted(project, this.hub.store.project(String(project.id))?.vms.length ? "Its VM is asleep. Sending a message in one of its threads wakes it." : "This project is not on a VM yet.");
     }
     const answers = await this.awakeAnswers<PullRequestList>(call.tag, (vmId) => {
       const rows = byVm.get(vmId);
@@ -1038,6 +1048,11 @@ export class Rpc {
     if (!mutating && !awake) {
       // The composer's @ file search: a message to this VM is likely next.
       if (tag === "projects.searchEntries") this.hub.prewake(vmId, "@ file search");
+      // A pull request opened while every VM of its project sleeps: wake one and answer at once, as T3 gives up on a
+      // read after 30 seconds. The refresh stream moves when the VM wakes, and T3 reads the pull request again.
+      if (tag.startsWith("pullRequests.") && this.hub.prewake(vmId, "pull request opened")) {
+        throw new Error("Waking this project's VM. The pull request loads once it is up.");
+      }
       const cached = tag === "orchestration.getThreadProjection" ? this.hub.store.projection(String(payload.threadId), vmId) : null;
       if (cached) return this.reply(call, this.hub.out(cached, vmId));
       const found = tag === "projects.searchEntries" ? await this.searchAsleep(payload, vmId) : undefined;
