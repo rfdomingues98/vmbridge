@@ -199,6 +199,78 @@ describe("reads VM Bridge answers for the whole fleet", () => {
     hub.close();
   });
 
+  test("a pull request read goes to another awake VM of its project when the primary sleeps, waking none", async () => {
+    const vm2 = fakeVm();
+    const { hub, rpc, woken } = setup({ vm2: vm2.backend });
+    // p1 spread to vm2, where an agent opened the pull request. Its primary, vm1, sleeps.
+    hub.store.addProjectVm("p1", "vm2");
+    hub.store.setCheckout("p1", "vm2", "/workspace/app1");
+    const { sent, rpcClient } = client();
+    const ref = { projectId: "p1", repository: "acme/app1", number: 7 };
+    for (const [id, tag] of [[1, "pullRequests.detail"], [2, "pullRequests.routing"], [3, "pullRequests.comment"]] as const) {
+      await rpc.handle(rpcClient, request(id, tag, tag === "pullRequests.comment" ? { ...ref, body: "hi" } : ref));
+    }
+    await Bun.sleep(0);
+    expect(vm2.requests.map((sent) => sent.tag)).toEqual(["pullRequests.detail", "pullRequests.routing", "pullRequests.comment"]);
+    expect(valueOf(sent, 1)).toEqual({ from: "pullRequests.detail" });
+    expect(woken).toEqual(["vm2", "vm2", "vm2"]);
+    expect(woken).not.toContain("vm1");
+
+    // Review guides stay on the server that keeps them, the primary.
+    await rpc.handle(rpcClient, request(4, "pullRequests.reviewGuide", ref));
+    expect(JSON.stringify(exitOf(sent, 4))).toContain("This VM is asleep.");
+    hub.close();
+  });
+
+  test("the primary VM answers a pull request read while it is awake", async () => {
+    const vm1 = fakeVm();
+    const vm2 = fakeVm();
+    const { hub, rpc } = setup({ vm1: vm1.backend, vm2: vm2.backend });
+    hub.store.addProjectVm("p1", "vm2");
+    const { sent, rpcClient } = client();
+    await rpc.handle(rpcClient, request(1, "pullRequests.detail", { projectId: "p1", repository: "acme/app1", number: 7 }));
+    await Bun.sleep(0);
+    expect(valueOf(sent, 1)).toEqual({ from: "pullRequests.detail" });
+    expect(vm1.requests).toHaveLength(1);
+    expect(vm2.requests).toHaveLength(0);
+    hub.close();
+  });
+
+  test("a routing identity goes to any awake VM, and fails plainly with none awake", async () => {
+    const vm3 = fakeVm(() => ({ accountId: "1", host: "github.com", provider: "github", viewer: "octo" }));
+    const awake = setup({ vm3: vm3.backend });
+    const { sent, rpcClient } = client();
+    await awake.rpc.handle(rpcClient, request(1, "pullRequests.routingIdentity", { host: "github.com" }));
+    await Bun.sleep(0);
+    expect(valueOf(sent, 1)).toMatchObject({ viewer: "octo" });
+    awake.hub.close();
+
+    const asleep = setup({});
+    await asleep.rpc.handle(rpcClient, request(2, "pullRequests.routingIdentity", { host: "github.com" }));
+    expect(JSON.stringify(exitOf(sent, 2))).toContain("No VM is awake");
+    asleep.hub.close();
+  });
+
+  test("linked threads merge every awake VM of the project, and invalidations reach each of them", async () => {
+    const thread = (id: string) => ({ id, projectId: "p1", title: id, archivedAt: null });
+    const answer = (threads: Wire[]) => (tag: string) => (tag === "pullRequests.linkedThreads" ? { threads } : null);
+    const vm1 = fakeVm(answer([thread("t1")]));
+    const vm2 = fakeVm(answer([thread("t2"), thread("t1")]));
+    const vm3 = fakeVm(answer([thread("other")]));
+    const { hub, rpc, woken } = setup({ vm1: vm1.backend, vm2: vm2.backend, vm3: vm3.backend });
+    hub.store.addProjectVm("p1", "vm2");
+    const { sent, rpcClient } = client();
+    const ref = { projectId: "p1", repository: "acme/app1", number: 7 };
+    await rpc.handle(rpcClient, request(1, "pullRequests.linkedThreads", ref));
+    expect((valueOf(sent, 1).threads as Wire[]).map((entry) => entry.id).sort()).toEqual(["t1", "t2"]);
+
+    await rpc.handle(rpcClient, request(2, "pullRequests.invalidate", { reference: ref }));
+    expect(exitOf(sent, 2)).toEqual({ _tag: "Success", value: null });
+    expect([vm1, vm2, vm3].map((vm) => vm.requests.filter((sent) => sent.tag === "pullRequests.invalidate").length)).toEqual([1, 1, 0]);
+    expect(woken).toEqual([]);
+    hub.close();
+  });
+
   test("a diff preview of a project with no awake checkout is empty, and one on an awake VM is the VM's", async () => {
     const vm1 = fakeVm();
     const { hub, rpc, woken } = setup({ vm1: vm1.backend });
