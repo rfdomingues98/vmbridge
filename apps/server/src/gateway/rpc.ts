@@ -907,7 +907,7 @@ export class Rpc {
       merged.errors.push({ projectId: project.id, projectTitle: str(project.title) || "Project", message });
     for (const project of asked) {
       // Any awake VM of the project lists its pull requests, the primary first, as for one pull request.
-      const [vmId] = this.awakePullRequestVms({ projectId: project.id });
+      const [vmId] = this.hub.pullRequestVms({ projectId: project.id });
       if (vmId) byVm.set(vmId, [...(byVm.get(vmId) ?? []), project]);
       else unlisted(project, this.hub.store.project(String(project.id))?.vms.length ? "Its VM is asleep. Sending a message in one of its threads wakes it." : "This project is not on a VM yet.");
     }
@@ -948,25 +948,12 @@ export class Rpc {
   }
 
   /**
-   * The awake VMs holding the project a pull request call names, primary first. All of them when it names none, as
-   * `pullRequests.routingIdentity` does: it asks only which account a host's credential is, the same on every VM.
-   */
-  private awakePullRequestVms(payload: Wire) {
-    const reference = (payload.reference ?? payload) as Wire;
-    const projectId = str(reference.projectId);
-    const project = projectId ? this.hub.store.project(projectId) : null;
-    if (projectId && !project) return [];
-    const vmIds = project ? project.vms.map((entry) => entry.vmId) : this.hub.fleet.connected();
-    return vmIds.filter((vmId) => this.hub.fleet.backend(vmId));
-  }
-
-  /**
    * A pull request call goes to the project's primary VM when it is awake, otherwise to another awake VM of the
    * project, since an agent on any of them may have opened the pull request and each reads GitHub alike. With none
    * awake it is routed as before, which refuses a read rather than waking a VM for it.
    */
   private pullRequestOnAwakeVm(call: Call) {
-    const [vmId] = this.awakePullRequestVms(call.payload);
+    const [vmId] = this.hub.pullRequestVms(call.payload);
     if (vmId) return this.forward(call, vmId);
     if (call.tag === "pullRequests.routingIdentity") throw new Error("No VM is awake to check this account. Sending a message wakes one.");
     return this.forward(call);
@@ -974,7 +961,7 @@ export class Rpc {
 
   /** The threads linked to a pull request, from every awake VM of its project: each VM knows only its own threads. */
   private async linkedThreads(call: Call) {
-    const vmIds = new Set(this.awakePullRequestVms(call.payload));
+    const vmIds = new Set(this.hub.pullRequestVms(call.payload));
     const answers = await this.awakeAnswers<{ threads?: Wire[] }>(call.tag, (vmId) => (vmIds.has(vmId) ? call.payload : null));
     const threads = new Map<string, Wire>();
     for (const { value } of answers) for (const thread of value?.threads ?? []) threads.set(String(thread.id), thread);
@@ -986,7 +973,7 @@ export class Rpc {
    * have answered reads of it. Sleeping VMs are not woken for it.
    */
   private async pullRequestBroadcast(call: Call) {
-    const vmIds = new Set(this.awakePullRequestVms(call.payload));
+    const vmIds = new Set(this.hub.pullRequestVms(call.payload));
     await this.awakeAnswers(call.tag, (vmId) => (vmIds.has(vmId) ? call.payload : null));
     this.reply(call, null);
   }
