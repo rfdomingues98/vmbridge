@@ -176,11 +176,13 @@ describe("reads VM Bridge answers for the whole fleet", () => {
     backends.vm2 = vm2.backend;
     fleet.emit("awake", "vm2");
     vm2.push([1]);
-    expect(sent.map((frame) => frame.values)).toEqual([[1], [2]]);
+    // vm2 waking moves the count too, so T3 reads again a pull request that failed while its VM slept.
+    expect(sent.map((frame) => frame.values)).toEqual([[1], [2], [3]]);
 
     await rpc.handle(rpcClient, { _tag: "Interrupt", requestId: 1 });
     vm1.push([5]);
-    expect(sent).toHaveLength(2);
+    fleet.emit("awake", "vm3");
+    expect(sent).toHaveLength(3);
     hub.close();
   });
 
@@ -219,6 +221,36 @@ describe("reads VM Bridge answers for the whole fleet", () => {
     // Review guides stay on the server that keeps them, the primary.
     await rpc.handle(rpcClient, request(4, "pullRequests.reviewGuide", ref));
     expect(JSON.stringify(exitOf(sent, 4))).toContain("This VM is asleep.");
+    hub.close();
+  });
+
+  test("a pull request read with every VM of its project asleep starts waking the primary and answers at once", async () => {
+    const { hub, rpc, woken } = setup({});
+    hub.store.updateVm("vm1", { state: "sleeping" });
+    const { sent, rpcClient } = client();
+    const ref = { projectId: "p1", repository: "acme/app1", number: 7 };
+    await rpc.handle(rpcClient, request(1, "pullRequests.detail", ref));
+    expect(JSON.stringify(exitOf(sent, 1))).toContain("Waking this project's VM.");
+    expect(woken).toEqual(["vm1"]);
+
+    // A VM that cannot wake early, here one that failed, still says it is asleep.
+    hub.store.updateVm("vm2", { state: "error" });
+    await rpc.handle(rpcClient, request(2, "pullRequests.detail", { ...ref, projectId: "p2" }));
+    expect(JSON.stringify(exitOf(sent, 2))).toContain("This VM is asleep.");
+    expect(woken).toEqual(["vm1"]);
+    hub.close();
+  });
+
+  test("the pull request list reads a project from another awake VM of it when its primary sleeps", async () => {
+    const vm2 = fakeVm(() => ({ entries: [], providers: [], viewers: {}, errors: [], truncated: false, nextCursors: {} }));
+    const { hub, rpc, woken } = setup({ vm2: vm2.backend });
+    hub.store.addProjectVm("p1", "vm2");
+    hub.store.setCheckout("p1", "vm2", "/workspace/app1");
+    const { sent, rpcClient } = client();
+    await rpc.handle(rpcClient, request(1, "pullRequests.list", { state: "open", projectIds: ["p1"] }));
+    expect(vm2.requests.map((sent) => sent.payload)).toEqual([{ state: "open", projectIds: ["p1"] }]);
+    expect(valueOf(sent, 1).errors).toEqual([]);
+    expect(woken).not.toContain("vm1");
     hub.close();
   });
 
